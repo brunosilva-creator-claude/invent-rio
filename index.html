@@ -21,6 +21,7 @@
   --ok:#52d1a2;--ok-soft:#14332a;--warn:#f0b455;--warn-soft:#3a2c10;
   --bad:#ff8b7e;--bad-soft:#3b1a17;--info:#8fb0ff;--info-soft:#18284a;color-scheme:dark}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0}
 body{background:var(--bg);color:var(--fg);font:16px/1.4 var(--sans);-webkit-tap-highlight-color:transparent;
   padding:max(10px,env(safe-area-inset-top,0px)) 14px calc(90px + env(safe-area-inset-bottom,0px))}
@@ -48,7 +49,6 @@ nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px
 nav button{flex:1;border:0;background:transparent;color:var(--muted);display:flex;flex-direction:column;gap:2px;align-items:center;font-size:.78rem;padding:8px 4px}
 nav button svg{width:24px;height:24px}
 nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)}
-.view[hidden]{display:none}
 .cam{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:42vh;width:100%;--rc:#7ff0d6}
 .cam.qty{--rc:#ffd166}
 .cam video{width:100%;height:100%;object-fit:cover;display:block}
@@ -120,7 +120,7 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
     <input type="file" id="foto" accept="image/*" capture="environment" hidden>
 
     <div class="steps" aria-live="polite">
-      <div class="step" id="st1"><b>1</b>Material</div>
+      <div class="step on" id="st1"><b>1</b>Material</div>
       <div class="step" id="st2"><b>2</b>Quantidade</div>
     </div>
 
@@ -214,12 +214,14 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
 </nav>
 <div class="toast" id="toast" hidden></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<!-- bibliotecas externas: carregam em segundo plano, sem travar o app -->
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+
 <script>
-/* ===== CONFIGURAÇÃO PARA HOSPEDAR FORA DO GOOGLE (câmera ao vivo) =====
+/* ===== CONFIGURAÇÃO =====
    Troque COLE_AQUI pela URL da implantação do Apps Script (termina em /exec). */
-var API_URL="https://script.google.com/macros/s/AKfycbyVS568_XxzzH5J5Te5xxmtowISpwSKKgFc90SeFyww8GwO0ozIhoXxlByYFenOM9aw/exec";
+var API_URL="COLE_AQUI";
 var API_CHAVE=""; // mesma senha da constante CHAVE do Código.gs (se usar)
 </script>
 <script>
@@ -227,7 +229,7 @@ var API_CHAVE=""; // mesma senha da constante CHAVE do Código.gs (se usar)
 "use strict";
 var $=function(s){return document.querySelector(s)};
 var LK="inventario-gas-v1";
-var VERSAO="1.4";
+var VERSAO="1.5";
 var NO_GOOGLE=!!(window.google&&google.script&&google.script.run);
 var S={items:{},counts:{},log:[],queue:[],busy:false,loaded:false,nome:"",url:"",saldo:null,device:"",
   step:"material",current:null,opts:{auto:true,mode:"add",sound:true},filter:"all",
@@ -261,7 +263,7 @@ function mostrarVersao(srv){
   if(srv&&srv!==VERSAO){
     e.textContent="tela v"+VERSAO+" · servidor v"+srv;
     e.style.color="var(--bad)";
-    toast("Versões diferentes: Index.html v"+VERSAO+" e Código.gs v"+srv+". Atualize os dois e publique nova versão.",6000);
+    toast("Versões diferentes: index.html v"+VERSAO+" e Código.gs v"+srv+". Atualize os dois e publique nova versão.",6000);
   }else{
     e.textContent="v"+VERSAO;e.style.color="";
   }
@@ -309,7 +311,7 @@ function carregar(){
     rebuildIndex();renderCfg();renderCount();if(!$("#v-res").hidden)renderRes();
     if(!Object.keys(S.items).length)go("cfg");
     updSync();flush();
-  },function(e){setSync("Sem conexão","falta");toast("Não consegui ler a planilha: "+msg(e),5000)});
+  },function(e){setSync("Sem conexão","falta");toast("Não consegui ler a planilha: "+msg(e),6000)});
 }
 function findLog(id){for(var i=S.log.length-1;i>=0;i--)if(S.log[i].id===id)return S.log[i];return null}
 function flush(){
@@ -412,4 +414,287 @@ function readQtyInput(){
   return parseQty(s);
 }
 function renderCount(){
-  var
+  var qs=S.step==="qty";
+  $("#st1").className="step "+(qs?"done":"on");
+  $("#st2").className="step "+(qs?"on":"");
+  $("#cam").classList.toggle("qty",qs);
+  $("#cur-empty").hidden=qs;$("#cur-box").hidden=!qs;
+  if(qs&&S.current){
+    var k=S.current.key,it=S.items[k],c=S.counts[k];
+    $("#cur-code").textContent=k;
+    $("#cur-desc").textContent=it&&it.desc?it.desc:"";
+    $("#cur-warn").hidden=S.current.known;
+    $("#cur-prev").textContent=c!=null?("Já contado: "+fmt(c)+(S.opts.mode==="add"?" (a nova leitura será somada)":" (a nova leitura substitui)")):"";
+  }
+  var log=$("#log");log.textContent="";
+  var recent=S.log.slice(-8).reverse();
+  if(!recent.length)log.appendChild(h("div","muted small","Nenhuma leitura ainda."));
+  recent.forEach(function(e){
+    var d=h("div","item"),it=S.items[e.code];
+    d.appendChild(h("div","t",e.code));
+    d.appendChild(h("div","d",(it&&it.desc?it.desc:(e.known?"":"Fora da planilha"))+(e.ok?"":" · aguardando envio")));
+    var n=h("div","n");n.appendChild(h("b",null,"+"+fmt(e.qty)));
+    if(e.total!==e.qty){n.appendChild(document.createElement("br"));n.appendChild(h("span","muted small","total "+fmt(e.total)))}
+    d.appendChild(n);log.appendChild(d);
+  });
+  $("#btn-undo").disabled=!S.log.length;
+}
+
+/* ---------- câmera ao vivo ---------- */
+async function startCam(){
+  showErr("#cam-err","");ensureAudio();
+  if(S.cam.on)return;
+  var video=$("#video");
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("Câmera ao vivo indisponível aqui. Use o botão Tirar foto.");
+    if("BarcodeDetector" in window){
+      var stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}},audio:false});
+      video.srcObject=stream;await video.play();
+      var formats;try{formats=await window.BarcodeDetector.getSupportedFormats()}catch(e){}
+      var det=new window.BarcodeDetector(formats&&formats.length?{formats:formats}:undefined);
+      S.cam.stream=stream;S.cam.on=true;
+      var tick=async function(){
+        if(!S.cam.on)return;
+        try{if(video.readyState>=2){var r=await det.detect(video);if(r.length)onCode(r[0].rawValue)}}catch(e){}
+        S.cam.timer=setTimeout(tick,120);
+      };
+      tick();
+    }else{
+      if(!window.ZXing)throw new Error("O leitor de código ainda não carregou (internet lenta ou bloqueada). Aguarde alguns segundos e tente de novo, ou digite o código.");
+      var zx=new ZXing.BrowserMultiFormatReader();S.cam.zx=zx;S.cam.on=true;
+      var cb=function(res){if(res)onCode(res.getText())};
+      await zx.decodeFromConstraints({video:{facingMode:"environment"}},video,cb);
+    }
+    $("#cam-off").hidden=true;
+    try{if(navigator.wakeLock)S.cam.wl=await navigator.wakeLock.request("screen")}catch(e){}
+  }catch(err){
+    stopCam();
+    var n=err&&err.name;
+    showErr("#cam-err",n==="NotAllowedError"?
+      (NO_GOOGLE?"O Google não libera a câmera ao vivo dentro do link /exec. Use o botão Tirar foto, ou abra a versão hospedada da página.":
+                 "A permissão da câmera foi negada. Toque no cadeado ao lado do endereço, libere a Câmera e recarregue a página."):
+      n==="NotFoundError"?"Nenhuma câmera encontrada neste aparelho.":msg(err));
+  }
+}
+function stopCam(){
+  S.cam.on=false;clearTimeout(S.cam.timer);
+  try{if(S.cam.zx){S.cam.zx.reset();S.cam.zx=null}}catch(e){}
+  try{if(S.cam.stream){S.cam.stream.getTracks().forEach(function(t){t.stop()});S.cam.stream=null}}catch(e){}
+  try{if(S.cam.wl){S.cam.wl.release();S.cam.wl=null}}catch(e){}
+  try{$("#video").srcObject=null}catch(e){}
+  $("#cam-off").hidden=false;
+}
+
+/* ---------- leitura por foto ---------- */
+async function decodeFile(f){
+  try{
+    if("BarcodeDetector" in window){
+      var bmp=await createImageBitmap(f);
+      var r=await new window.BarcodeDetector().detect(bmp);
+      if(r.length)return r[0].rawValue;
+    }
+  }catch(e){}
+  if(window.ZXing){
+    var url=URL.createObjectURL(f);
+    try{var res=await new ZXing.BrowserMultiFormatReader().decodeFromImageUrl(url);return res.getText()}
+    catch(e){}finally{URL.revokeObjectURL(url)}
+  }
+  return null;
+}
+function abrirFoto(){ensureAudio();$("#foto").click()}
+
+/* ---------- saldo SAP ---------- */
+function semAcento(s){return String(s==null?"":s).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim()}
+function numSap(v){
+  if(typeof v==="number")return v;
+  var s=String(v==null?"":v).trim().replace(/\s/g,"");if(!s)return 0;
+  if(/-$/.test(s))s="-"+s.slice(0,-1);
+  if(s.indexOf(",")>=0&&s.indexOf(".")>=0)s=s.replace(/\./g,"").replace(",",".");
+  else if(s.indexOf(",")>=0)s=s.replace(",",".");
+  else if(/^-?\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,"");
+  var n=parseFloat(s);return isFinite(n)?n:0;
+}
+function decodeTexto(buf){
+  var b=new Uint8Array(buf);
+  if(b[0]===0xFF&&b[1]===0xFE)return new TextDecoder("utf-16le").decode(buf);
+  if(b[0]===0xFE&&b[1]===0xFF)return new TextDecoder("utf-16be").decode(buf);
+  try{return new TextDecoder("utf-8",{fatal:true}).decode(buf)}catch(e){return new TextDecoder("windows-1252").decode(buf)}
+}
+function splitLinha(l,sep){
+  var out=[],cur="",q=false;
+  for(var i=0;i<l.length;i++){var ch=l[i];
+    if(q){if(ch==='"'){if(l[i+1]==='"'){cur+='"';i++}else q=false}else cur+=ch}
+    else if(ch==='"'&&cur==="")q=true;
+    else if(ch===sep){out.push(cur);cur=""}
+    else cur+=ch;}
+  out.push(cur);return out.map(function(x){return x.trim()});
+}
+function parseTexto(text){
+  var linhas=text.replace(/^\uFEFF/,"").split(/\r?\n/),a=linhas.slice(0,40).join("\n");
+  var sep=a.indexOf("\t")>=0?"\t":a.indexOf(";")>=0?";":a.indexOf("|")>=0?"|":",";
+  return linhas.map(function(l){return splitLinha(l,sep)});
+}
+async function lerTabela(f){
+  var buf=await f.arrayBuffer();
+  if(/\.(csv|txt|tsv)$/i.test(f.name))return parseTexto(decodeTexto(buf));
+  if(!window.XLSX)throw new Error("A biblioteca de planilhas ainda não carregou (internet lenta ou bloqueada). Aguarde alguns segundos e tente de novo, ou exporte do SAP como texto (.txt).");
+  var wb=XLSX.read(buf,{type:"array"});
+  var rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:""});
+  var maxCols=0;rows.slice(0,40).forEach(function(r){maxCols=Math.max(maxCols,r.length)});
+  return maxCols<2?parseTexto(decodeTexto(buf)):rows;
+}
+function mapearSap(rows){
+  function idx(hs,re){for(var i=0;i<hs.length;i++)if(re.test(hs[i]))return i;return -1}
+  for(var r=0;r<Math.min(rows.length,40);r++){
+    var hs=rows[r].map(semAcento);
+    var qty=idx(hs,/utiliza\w* livre|livre utiliz|unrestricted/);
+    if(qty<0)continue;
+    var code=idx(hs,/^material$|^material number$/);
+    if(code<0)code=idx(hs,/^(cod|codigo)\b.*material|^material\b(?!.*(texto|descri|tipo|grupo))/);
+    if(code<0)throw new Error('Achei a coluna "Utilização livre", mas não a coluna "Material".');
+    return {row:r,code:code,qty:qty,
+      desc:idx(hs,/texto breve|descri|material description/),
+      cen:idx(hs,/^centro$|^plant$/),dep:idx(hs,/^deposito$|storage location/)};
+  }
+  throw new Error('Não encontrei a coluna "Utilização livre" nesta planilha.');
+}
+async function importarSap(f){
+  showErr("#sap-err","");
+  var btn=$("#btn-sap");btn.disabled=true;btn.textContent="Lendo arquivo…";
+  try{
+    var rows=await lerTabela(f),m=mapearSap(rows),agg={},ordem=[],locais={};
+    for(var r=m.row+1;r<rows.length;r++){
+      var row=rows[r],code=String(row[m.code]==null?"":row[m.code]).trim();
+      if(!code||/^[-=*]+$/.test(code))continue;
+      var qc=row[m.qty];if(qc===""||qc==null)continue;
+      var k=norm(code);
+      if(!agg[k]){agg[k]=[code,m.desc>=0?String(row[m.desc]||"").trim():"",0];ordem.push(k)}
+      else if(!agg[k][1]&&m.desc>=0)agg[k][1]=String(row[m.desc]||"").trim();
+      agg[k][2]+=numSap(qc);
+      if(m.cen>=0||m.dep>=0)locais[(m.cen>=0?row[m.cen]:"")+"/"+(m.dep>=0?row[m.dep]:"")]=1;
+    }
+    var linhas=ordem.map(function(k){var a=agg[k];a[2]=Math.round(a[2]*1000)/1000;return a});
+    if(!linhas.length)throw new Error("Nenhum material com saldo encontrado no arquivo.");
+    btn.textContent="Enviando "+linhas.length+" materiais…";
+    var info=await call("importarSaldo",[linhas,f.name]);
+    var nl=Object.keys(locais).length;
+    toast("Saldo SAP importado: "+info.itens+" materiais"+(nl>1?" ("+nl+" centros/depósitos somados)":""),4000);
+    await carregar();
+  }catch(e){showErr("#sap-err",msg(e))}
+  finally{btn.disabled=false;btn.textContent="Anexar saldo SAP"}
+}
+
+/* ---------- resultado ---------- */
+var LABEL={ok:"Confere",sobra:"Sobra",falta:"Falta",nc:"Não contado",fora:"Fora da planilha"};
+var ORDER={falta:0,sobra:1,fora:2,nc:3,ok:4};
+function results(){
+  var keys={};Object.keys(S.items).forEach(function(k){keys[k]=1});Object.keys(S.counts).forEach(function(k){keys[k]=1});
+  return Object.keys(keys).map(function(k){
+    var it=S.items[k],c=S.counts[k],st,diff=null;
+    if(!it)st="fora";
+    else if(c==null)st="nc";
+    else{var d=c-it.sys;st=Math.abs(d)<1e-9?"ok":d>0?"sobra":"falta"}
+    if(c!=null)diff=c-(it?it.sys:0);
+    return {code:k,desc:it?it.desc:"",sys:it?it.sys:null,cnt:c,diff:diff,st:st};
+  }).sort(function(a,b){return ORDER[a.st]-ORDER[b.st]||a.code.localeCompare(b.code)});
+}
+function renderRes(){
+  var all=results(),c={ok:0,div:0,nc:0};
+  all.forEach(function(r){if(r.st==="ok")c.ok++;else if(r.st==="nc")c.nc++;else c.div++});
+  var tiles=$("#tiles");tiles.textContent="";
+  [["Confere",c.ok,"var(--ok)"],["Divergentes",c.div,"var(--bad)"],["Não contados",c.nc,"var(--muted)"],["Total de itens",all.length,"var(--fg)"]].forEach(function(t){
+    var d=h("div","tile");d.appendChild(h("span","muted small",t[0]));var b=h("b",null,String(t[1]));b.style.color=t[2];d.appendChild(b);tiles.appendChild(d);
+  });
+  var chips=$("#chips");chips.textContent="";
+  [["all","Todos"],["div","Divergentes"],["ok","Confere"],["nc","Não contados"]].forEach(function(f){
+    var b=h("button",null,f[1]);b.setAttribute("aria-pressed",String(S.filter===f[0]));
+    b.addEventListener("click",function(){S.filter=f[0];renderRes()});chips.appendChild(b);
+  });
+  var list=$("#res-list");list.textContent="";
+  var shown=all.filter(function(r){return S.filter==="all"||(S.filter==="div"&&r.st!=="ok"&&r.st!=="nc")||S.filter===r.st});
+  if(!shown.length)list.appendChild(h("div","muted","Nada para mostrar aqui."));
+  shown.slice(0,500).forEach(function(r){
+    var d=h("div","item");
+    d.appendChild(h("div","t",r.code));
+    d.appendChild(h("div","d",r.desc));
+    d.appendChild(h("div","n")).appendChild(h("span","pill "+r.st,LABEL[r.st]));
+    var nums=h("div","nums");
+    var cols=[["Sistema",fmt(r.sys),""],["Contado",fmt(r.cnt),""],["Diferença",r.diff==null?"—":(r.diff>0?"+":"")+fmt(r.diff),r.diff>0?"diff-pos":r.diff<0?"diff-neg":""]];
+    cols.forEach(function(x){nums.appendChild(h("span",null,x[0]))});
+    cols.forEach(function(x){nums.appendChild(h("b",x[2],x[1]))});
+    d.appendChild(nums);list.appendChild(d);
+  });
+  if(shown.length>500)list.appendChild(h("div","muted small","Mostrando 500 de "+shown.length+". Use a aba Resultado da planilha para ver tudo."));
+}
+
+/* ---------- ajustes ---------- */
+function renderCfg(){
+  var n=Object.keys(S.items).length;
+  $("#sheet-info").textContent=S.loaded?(S.nome+" · "+n+" materiais na aba Sistema"):"Carregando…";
+  if(S.url)$("#sheet-link").href=S.url;
+  $("#device").value=S.device;
+  $("#o-auto").checked=S.opts.auto;$("#o-sound").checked=S.opts.sound;$("#o-mode").value=S.opts.mode;
+  $("#sap-info").textContent=S.saldo?("Último saldo: "+S.saldo.arquivo+" · "+S.saldo.data+" · "+S.saldo.itens+" materiais"):"Nenhum saldo SAP anexado ainda.";
+}
+
+/* ---------- navegação ---------- */
+function go(v){
+  document.querySelectorAll(".view").forEach(function(s){s.hidden=s.id!=="v-"+v});
+  document.querySelectorAll("nav button").forEach(function(b){b.setAttribute("aria-selected",String(b.dataset.v===v))});
+  if(v!=="count")stopCam();
+  if(v==="count")renderCount();
+  if(v==="res")renderRes();
+  if(v==="cfg")renderCfg();
+  window.scrollTo(0,0);
+}
+
+/* ---------- eventos ---------- */
+document.querySelectorAll("nav button").forEach(function(b){b.addEventListener("click",function(){go(b.dataset.v)})});
+$("#btn-cam").addEventListener("click",startCam);
+$("#btn-foto1").addEventListener("click",abrirFoto);
+$("#btn-foto2").addEventListener("click",abrirFoto);
+$("#foto").addEventListener("change",async function(e){
+  var f=e.target.files[0];e.target.value="";if(!f)return;
+  toast("Lendo foto…",4000);
+  var v=await decodeFile(f);
+  if(!v){beep("err");toast("Não encontrei código na foto. Chegue mais perto e com boa luz.",3500);return}
+  S.last={v:"",t:0};onCode(v);
+});
+$("#btn-manual").addEventListener("click",function(){var v=$("#manual").value;if(!v.trim())return;ensureAudio();$("#manual").value="";S.step="material";S.last={v:"",t:0};pickMaterial(v)});
+$("#manual").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();$("#btn-manual").click()}});
+$("#btn-cancel").addEventListener("click",function(){S.current=null;S.step="material";S.last={v:"",t:Date.now()};renderCount()});
+$("#btn-confirm").addEventListener("click",function(){ensureAudio();var q=readQtyInput();if(isNaN(q)){beep("err");toast("Digite uma quantidade válida");return}commit(q)});
+$("#qty").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();$("#btn-confirm").click()}});
+$("#q-plus").addEventListener("click",function(){var q=readQtyInput();$("#qty").value=String((isNaN(q)?0:q)+1)});
+$("#q-minus").addEventListener("click",function(){var q=readQtyInput();$("#qty").value=String(Math.max(0,(isNaN(q)?0:q)-1))});
+$("#btn-undo").addEventListener("click",undo);
+$("#btn-sap").addEventListener("click",function(){$("#sap-file").click()});
+$("#sap-file").addEventListener("change",function(e){var f=e.target.files[0];e.target.value="";if(f)importarSap(f)});
+$("#btn-sync").addEventListener("click",function(){carregar()});
+$("#btn-reload").addEventListener("click",function(){carregar().then(function(){toast("Dados recarregados")})});
+$("#btn-gerar").addEventListener("click",function(){
+  var b=this;
+  if(S.queue.length)toast("Ainda há leituras sendo enviadas; gere de novo depois.",3500);
+  b.disabled=true;
+  call("gerarResultado").then(function(r){b.disabled=false;toast("Aba Resultado atualizada ("+r.total+" itens)")},
+    function(e){b.disabled=false;toast("Erro: "+msg(e),4000)});
+});
+$("#device").addEventListener("change",function(e){S.device=e.target.value.trim();saveLocal()});
+$("#o-auto").addEventListener("change",function(e){S.opts.auto=e.target.checked;saveLocal()});
+$("#o-sound").addEventListener("change",function(e){S.opts.sound=e.target.checked;saveLocal()});
+$("#o-mode").addEventListener("change",function(e){S.opts.mode=e.target.value;saveLocal();renderCount()});
+armed($("#btn-zerar"),"Toque de novo para zerar",function(){
+  call("zerarContagem",[S.device]).then(function(){
+    S.counts={};S.log=[];S.queue=[];S.current=null;S.step="material";
+    saveLocal();renderCount();updSync();toast("Contagem zerada");
+  },function(e){toast("Erro ao zerar: "+msg(e),4000)});
+});
+document.addEventListener("visibilitychange",function(){if(document.hidden)stopCam();else flush()});
+window.addEventListener("online",flush);
+
+/* ---------- início ---------- */
+loadLocal();mostrarVersao();renderCfg();renderCount();go("count");carregar();
+})();
+</script>
+</body>
+</html>
