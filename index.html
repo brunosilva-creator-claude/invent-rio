@@ -49,6 +49,11 @@ nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px
 nav button{flex:1;border:0;background:transparent;color:var(--muted);display:flex;flex-direction:column;gap:2px;align-items:center;font-size:.78rem;padding:8px 4px}
 nav button svg{width:24px;height:24px}
 nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)}
+/* seletor de modo */
+.seg{display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px}
+.seg button{flex:1;border:0;background:transparent;min-height:44px;padding:8px 6px;border-radius:10px;color:var(--muted)}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--accent-fg)}
+/* câmera */
 .cam{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:42vh;width:100%;--rc:#7ff0d6}
 .cam.qty{--rc:#ffd166}
 .cam video{width:100%;height:100%;object-fit:cover;display:block}
@@ -61,6 +66,12 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
 .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
 .flash.go{animation:fl .25s ease-out}
 @keyframes fl{from{opacity:.55}to{opacity:0}}
+/* aviso de próximo item */
+.aviso{position:fixed;left:50%;top:max(12px,env(safe-area-inset-top,0px));transform:translateX(-50%);width:min(92vw,560px);
+  padding:14px 16px;border-radius:14px;z-index:40;box-shadow:0 8px 24px rgba(0,0,0,.35);color:#fff}
+.aviso.ok{background:#13795b}.aviso.bad{background:#b42318}
+.aviso .t{font-size:1.2rem;font-weight:800}
+.aviso .s{font-size:.92rem;margin-top:2px;opacity:.95;overflow-wrap:anywhere}
 .steps{display:flex;gap:8px}
 .step{flex:1;border:2px solid var(--line);border-radius:12px;padding:8px 10px;color:var(--muted);display:flex;gap:8px;align-items:center;font-weight:700}
 .step b{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--line);color:var(--fg);font-size:.85rem}
@@ -93,9 +104,13 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom,0px));background:#10211f;color:#fff;padding:10px 16px;border-radius:12px;max-width:90vw;z-index:30;box-shadow:0 6px 20px rgba(0,0,0,.3)}
 .err{background:var(--bad-soft);color:var(--bad);border-radius:12px;padding:10px 12px}
 .warnbox{background:var(--warn-soft);color:var(--warn);border-radius:12px;padding:8px 12px;font-weight:600}
+.credit{text-align:center;color:var(--muted);font-size:.85rem;margin:28px 0 8px}
+.credit a{color:var(--accent);font-weight:700}
 </style>
 </head>
 <body>
+<div class="aviso" id="aviso" hidden role="status" aria-live="assertive"><div class="t" id="aviso-t"></div><div class="s" id="aviso-s"></div></div>
+
 <div class="wrap">
   <div class="row" style="justify-content:space-between;margin-bottom:10px">
     <h1>Inventário Rápido <span id="ver" class="muted small" style="font-weight:400"></span></h1>
@@ -104,6 +119,11 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
 
   <!-- ===== CONTAGEM ===== -->
   <section class="view stack" id="v-count">
+    <div class="seg" role="group" aria-label="Modo de leitura">
+      <button id="m-id" aria-pressed="true">Por ID (etiqueta QR)</button>
+      <button id="m-mat" aria-pressed="false">Material + Qtd</button>
+    </div>
+
     <div class="cam" id="cam">
       <video id="video" playsinline muted></video>
       <div class="reticle"></div>
@@ -119,34 +139,43 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
     <div id="cam-err" class="err" hidden></div>
     <input type="file" id="foto" accept="image/*" capture="environment" hidden>
 
-    <div class="steps" aria-live="polite">
-      <div class="step on" id="st1"><b>1</b>Material</div>
-      <div class="step" id="st2"><b>2</b>Quantidade</div>
+    <!-- modo ID -->
+    <div class="card stack" id="id-box">
+      <div class="muted">Aponte a câmera para a <b>etiqueta QR</b> (material, ID e quantidade). Cada ID só pode ser lido uma vez.</div>
+      <div id="id-count" style="font-weight:700"></div>
+      <div id="id-last" class="small muted"></div>
     </div>
 
-    <div class="card stack">
-      <div id="cur-empty" class="muted">Aponte a câmera para o código do <b>material</b>, ou digite abaixo.</div>
-      <div id="cur-box" hidden class="stack">
-        <div class="row" style="justify-content:space-between">
-          <div class="code" id="cur-code"></div>
-          <button id="btn-cancel" class="small" style="min-height:40px;padding:6px 12px">Trocar</button>
+    <!-- modo Material + Qtd -->
+    <div id="mat-box" class="stack" hidden>
+      <div class="steps" aria-live="polite">
+        <div class="step on" id="st1"><b>1</b>Material</div>
+        <div class="step" id="st2"><b>2</b>Quantidade</div>
+      </div>
+      <div class="card stack">
+        <div id="cur-empty" class="muted">Aponte a câmera para o código do <b>material</b>, ou digite abaixo.</div>
+        <div id="cur-box" hidden class="stack">
+          <div class="row" style="justify-content:space-between">
+            <div class="code" id="cur-code"></div>
+            <button id="btn-cancel" class="small" style="min-height:40px;padding:6px 12px">Trocar</button>
+          </div>
+          <div id="cur-desc"></div>
+          <div id="cur-warn" class="warnbox" hidden>Este código não está no saldo. Pode contar mesmo assim; ele vai aparecer como “Fora da planilha”.</div>
+          <div id="cur-prev" class="muted small"></div>
+          <div class="muted small">Leia o código da <b>quantidade</b> ou digite o valor.</div>
+          <div class="qtyrow">
+            <button id="q-minus" aria-label="Diminuir">−</button>
+            <input type="text" id="qty" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Quantidade">
+            <button id="q-plus" aria-label="Aumentar">+</button>
+          </div>
+          <button class="primary" id="btn-confirm">Confirmar quantidade</button>
         </div>
-        <div id="cur-desc"></div>
-        <div id="cur-warn" class="warnbox" hidden>Este código não está no saldo. Pode contar mesmo assim; ele vai aparecer como “Fora da planilha”.</div>
-        <div id="cur-prev" class="muted small"></div>
-        <div class="muted small">Leia o código da <b>quantidade</b> ou digite o valor.</div>
-        <div class="qtyrow">
-          <button id="q-minus" aria-label="Diminuir">−</button>
-          <input type="text" id="qty" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Quantidade">
-          <button id="q-plus" aria-label="Aumentar">+</button>
-        </div>
-        <button class="primary" id="btn-confirm">Confirmar quantidade</button>
       </div>
     </div>
 
     <div class="card">
       <div class="row">
-        <input type="text" id="manual" class="grow" placeholder="Digitar código do material" autocomplete="off" autocapitalize="characters" aria-label="Código do material">
+        <input type="text" id="manual" class="grow" placeholder="Digitar etiqueta (material;ID;quantidade)" autocomplete="off" autocapitalize="characters" aria-label="Digitação manual">
         <button id="btn-manual">OK</button>
         <button id="btn-foto2" aria-label="Ler por foto">📷</button>
       </div>
@@ -194,17 +223,20 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
     </div>
     <div class="card stack">
       <div style="font-weight:700">Opções de leitura</div>
-      <label class="chk"><input type="checkbox" id="o-auto"> Salvar assim que a câmera ler a quantidade</label>
-      <label>Se o material já foi contado
+      <label class="chk"><input type="checkbox" id="o-auto"> Salvar assim que a câmera ler a quantidade (modo Material + Qtd)</label>
+      <label>Se o material já foi contado (modo Material + Qtd)
         <select id="o-mode"><option value="add">Somar à contagem anterior</option><option value="replace">Substituir a contagem anterior</option></select>
       </label>
       <label class="chk"><input type="checkbox" id="o-sound"> Sons</label>
+      <div class="muted small">No modo Por ID, cada etiqueta sempre soma à contagem do material.</div>
     </div>
     <div class="card stack">
-      <div class="muted small">Zerar apaga a contagem de <b>todos</b> os aparelhos. O histórico continua na aba Leituras.</div>
+      <div class="muted small">Zerar apaga a contagem de <b>todos</b> os aparelhos e libera todos os IDs para nova leitura. O histórico continua na aba Leituras.</div>
       <button id="btn-zerar" class="danger">Zerar contagem</button>
     </div>
   </section>
+
+  <footer class="credit">Elaborado por <a href="mailto:brunograhan725@gmail.com">Bruno Silva</a></footer>
 </div>
 
 <nav role="tablist" aria-label="Seções">
@@ -219,8 +251,7 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
 <script async src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 
 <script>
-/* ===== CONFIGURAÇÃO =====
-   Troque COLE_AQUI pela URL da implantação do Apps Script (termina em /exec). */
+/* ===== CONFIGURAÇÃO: URL da implantação do Apps Script (termina em /exec) ===== */
 var API_URL="https://script.google.com/macros/s/AKfycbyVS568_XxzzH5J5Te5xxmtowISpwSKKgFc90SeFyww8GwO0ozIhoXxlByYFenOM9aw/exec";
 var API_CHAVE=""; // mesma senha da constante CHAVE do Código.gs (se usar)
 </script>
@@ -229,11 +260,11 @@ var API_CHAVE=""; // mesma senha da constante CHAVE do Código.gs (se usar)
 "use strict";
 var $=function(s){return document.querySelector(s)};
 var LK="inventario-gas-v1";
-var VERSAO="1.5";
+var VERSAO="1.6";
 var NO_GOOGLE=!!(window.google&&google.script&&google.script.run);
-var S={items:{},counts:{},log:[],queue:[],busy:false,loaded:false,nome:"",url:"",saldo:null,device:"",
-  step:"material",current:null,opts:{auto:true,mode:"add",sound:true},filter:"all",
-  cam:{on:false,stream:null,timer:null,zx:null,wl:null},last:{v:"",t:0}};
+var S={items:{},counts:{},tags:{},log:[],queue:[],busy:false,loaded:false,nome:"",url:"",saldo:null,device:"",
+  step:"material",current:null,opts:{auto:true,mode:"add",sound:true,scan:"id"},filter:"all",
+  cam:{on:false,stream:null,timer:null,zx:null,wl:null},last:{v:"",t:0},lastLabel:{v:"",t:0}};
 
 /* ---------- utilidades ---------- */
 function h(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
@@ -241,6 +272,11 @@ function norm(c){return String(c==null?"":c).trim().toUpperCase()}
 function fmt(n){return n==null?"—":Number(n).toLocaleString("pt-BR",{maximumFractionDigits:3})}
 function msg(e){return (e&&e.message)||String(e)}
 function toast(m,ms){var t=$("#toast");t.textContent=m;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(function(){t.hidden=true},ms||2200)}
+function aviso(tipo,titulo,sub,ms){
+  var a=$("#aviso");a.className="aviso "+tipo;
+  $("#aviso-t").textContent=titulo;$("#aviso-s").textContent=sub||"";a.hidden=false;
+  clearTimeout(aviso.t);aviso.t=setTimeout(function(){a.hidden=true},ms||(tipo==="ok"?1800:4500));
+}
 function showErr(id,m){var e=$(id);if(!m){e.hidden=true;return}e.textContent=m;e.hidden=false}
 function parseQty(v){
   if(typeof v==="number")return v;
@@ -294,6 +330,36 @@ function findKey(raw){
   return z&&IDX0[z]?IDX0[z]:null;
 }
 
+/* ---------- etiqueta QR (material, ID, quantidade) ---------- */
+var K_MAT=["material","mat","codigo material","cod material","codigo","cod","sku","item","produto"];
+var K_ID=["id","etiqueta","serial","lote","hu","volume"];
+var K_QTD=["qtd","quantidade","qty","qt","quant","qde"];
+function pickKey(o,names){for(var i=0;i<names.length;i++){var v=o[names[i]];if(v!=null&&String(v).trim()!=="")return String(v).trim()}return null}
+function montarEtiqueta(mat,id,q){
+  if(!mat||!id||q==null)return null;
+  var qs=String(q).trim();
+  if(typeof q!=="number"&&!/^\d+([.,]\d+)?$|^\d{1,3}(\.\d{3})+(,\d+)?$/.test(qs))return null;
+  return {mat:String(mat).trim(),id:String(id).trim(),qty:numSap(q)};
+}
+function parseEtiqueta(raw){
+  var s=String(raw||"").trim();if(!s)return null;
+  if(s.charAt(0)==="{"){
+    try{var o=JSON.parse(s),low={};Object.keys(o).forEach(function(k){low[semAcento(k)]=o[k]});
+      return montarEtiqueta(pickKey(low,K_MAT),pickKey(low,K_ID),pickKey(low,K_QTD))}catch(e){}
+  }
+  var parts=s.split(/\s*(?:;|\||\t|\r?\n)\s*/).filter(function(x){return x!==""});
+  if(parts.length<3&&s.indexOf(",")>=0)parts=s.split(/\s*,\s*/).filter(function(x){return x!==""});
+  var kv={},n=0;
+  parts.forEach(function(p){var m=/^([^:=]{1,30})[:=]\s*(.*)$/.exec(p);if(m){kv[semAcento(m[1])]=m[2].trim();n++}});
+  if(n<3){ // formato "MAT:123 ID:456 QTD:10" separado só por espaço
+    var re=/([A-Za-zÀ-ú_]+)\s*[:=]\s*([^\s;|,]+)/g,m2;kv={};n=0;
+    while((m2=re.exec(s))){kv[semAcento(m2[1])]=m2[2];n++}
+  }
+  if(n>=3){var r=montarEtiqueta(pickKey(kv,K_MAT),pickKey(kv,K_ID),pickKey(kv,K_QTD));if(r)return r}
+  if(parts.length===3)return montarEtiqueta(parts[0],parts[1],parts[2]);
+  return null;
+}
+
 /* ---------- sincronização ---------- */
 function setSync(t,cls){var e=$("#sync");e.textContent=t;e.className="pill "+cls}
 function updSync(falhou){
@@ -306,8 +372,12 @@ function carregar(){
   setSync("Carregando…","nc");
   return call("getDados").then(function(d){
     S.items=d.items||{};S.counts=d.counts||{};S.nome=d.nome;S.url=d.url;S.saldo=d.saldo||null;S.loaded=true;
+    S.tags={};(d.tags||[]).forEach(function(t){S.tags[norm(t)]=true});
     mostrarVersao(d.versao);
-    S.queue.forEach(function(q){var p=S.counts[q.code];S.counts[q.code]=(q.mode==="add"&&p!=null)?p+q.qty:q.qty});
+    S.queue.forEach(function(q){
+      var p=S.counts[q.code];S.counts[q.code]=(q.mode==="add"&&p!=null)?p+q.qty:q.qty;
+      if(q.tag)S.tags[norm(q.tag)]=true;
+    });
     rebuildIndex();renderCfg();renderCount();if(!$("#v-res").hidden)renderRes();
     if(!Object.keys(S.items).length)go("cfg");
     updSync();flush();
@@ -321,8 +391,19 @@ function flush(){
   call("registrar",[rec]).then(function(r){
     S.busy=false;
     if(S.queue[0]&&S.queue[0].id===rec.id)S.queue.shift();
-    if(!S.queue.some(function(x){return x.code===r.code}))S.counts[r.code]=r.total;
-    var e=findLog(rec.id);if(e)e.ok=true;
+    var e=findLog(rec.id);
+    if(r.dup){
+      // outro aparelho já tinha lido essa etiqueta: descarta a leitura local
+      if(e)S.log.splice(S.log.indexOf(e),1);
+      var n=(S.counts[rec.code]||0)-rec.qty;
+      if(e&&e.prev==null&&Math.abs(n)<1e-9)delete S.counts[rec.code];else S.counts[rec.code]=n;
+      beep("err");
+      var inf=r.info||{};
+      aviso("bad","ID "+rec.tag+" já tinha sido lido","Lido em "+(inf.quando||"?")+(inf.aparelho?" por "+inf.aparelho:"")+". Esta leitura foi descartada.");
+    }else{
+      if(!S.queue.some(function(x){return x.code===r.code}))S.counts[r.code]=r.total;
+      if(e)e.ok=true;
+    }
     saveLocal();renderCount();flush();
   },function(){
     S.busy=false;updSync(true);
@@ -353,12 +434,33 @@ function beep(kind){
 }
 
 /* ---------- contagem ---------- */
-function onCode(raw){
+function onCode(raw,manual){
   raw=String(raw||"").trim();if(!raw)return;
   var now=Date.now();
-  if(raw===S.last.v&&now-S.last.t<1800){S.last.t=now;return}
+  if(!manual){
+    if(raw===S.last.v&&now-S.last.t<1800){S.last.t=now;return}
+    if(raw===S.lastLabel.v&&now-S.lastLabel.t<10000)return; // mesma etiqueta ainda na frente da câmera
+  }
   S.last={v:raw,t:now};
+  var lbl=parseEtiqueta(raw);
+  if(lbl){lerEtiqueta(lbl,raw);return}
+  if(S.opts.scan==="id"){
+    beep("err");
+    aviso("bad","Não é uma etiqueta QR válida","Conteúdo lido: "+raw.slice(0,120));
+    return;
+  }
   if(S.step==="material")pickMaterial(raw);else qtyFromScan(raw);
+}
+function lerEtiqueta(lbl,raw){
+  S.lastLabel={v:raw,t:Date.now()};
+  if(S.tags[norm(lbl.id)]){
+    beep("err");
+    aviso("bad","ID "+lbl.id+" já foi lido","Esta etiqueta já está na contagem. Pegue o próximo item.");
+    return;
+  }
+  var key=findKey(lbl.mat),known=!!key;if(!key)key=norm(lbl.mat);
+  S.current={key:key,known:known};
+  commit(lbl.qty,lbl.id);
 }
 function pickMaterial(raw){
   var key=findKey(raw),known=!!key;
@@ -376,15 +478,18 @@ function qtyFromScan(raw){
   if(S.opts.auto)commit(v);
   else{beep("qty");toast("Quantidade lida: "+fmt(v)+". Confirme.")}
 }
-function commit(q){
+function commit(q,tag){
   if(!S.current||!isFinite(q)||q<0){beep("err");toast("Quantidade inválida");return}
   var k=S.current.key,prev=S.counts[k]==null?null:S.counts[k];
-  var total=(S.opts.mode==="add"&&prev!=null)?prev+q:q;
+  var mode=tag?"add":S.opts.mode;
+  var total=(mode==="add"&&prev!=null)?prev+q:q;
   S.counts[k]=total;
-  var rec={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),code:k,qty:q,mode:S.opts.mode,known:S.current.known,device:S.device};
+  var rec={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),code:k,qty:q,mode:mode,known:S.current.known,device:S.device,tag:tag||""};
   S.queue.push(rec);
-  S.log.push({id:rec.id,code:k,qty:q,prev:prev,total:total,known:rec.known,mode:rec.mode,ok:false});
-  beep("qty");toast(k+" → "+fmt(total));
+  if(tag)S.tags[norm(tag)]=true;
+  S.log.push({id:rec.id,code:k,qty:q,prev:prev,total:total,known:rec.known,mode:mode,tag:tag||"",ok:false});
+  beep("qty");
+  aviso("ok","✓ Registrado · PRÓXIMO ITEM",(tag?"ID "+tag+" · ":"")+k+" +"+fmt(q)+" (total "+fmt(total)+")"+(S.current.known?"":" · fora da planilha"));
   S.current=null;S.step="material";S.last={v:"",t:Date.now()};
   saveLocal();renderCount();flush();
 }
@@ -398,14 +503,16 @@ function undo(){
     if(rec.mode==="add"){n=(S.counts[rec.code]||0)-rec.qty;if(e.prev==null&&Math.abs(n)<1e-9)n=null}
     else n=e.prev;
     if(n==null)delete S.counts[rec.code];else S.counts[rec.code]=n;
-    saveLocal();renderCount();updSync();toast("Desfeito: "+rec.code);
+    if(rec.tag)delete S.tags[norm(rec.tag)];
+    saveLocal();renderCount();updSync();toast("Desfeito: "+(rec.tag?"ID "+rec.tag:rec.code));
     return;
   }
   $("#btn-undo").disabled=true;
   call("desfazer",[e.id]).then(function(r){
     S.log.pop();
     if(r.total==null)delete S.counts[r.code];else S.counts[r.code]=r.total;
-    saveLocal();renderCount();toast("Desfeito: "+r.code);
+    if(e.tag)delete S.tags[norm(e.tag)];
+    saveLocal();renderCount();toast("Desfeito: "+(e.tag?"ID "+e.tag:r.code));
   },function(err){renderCount();toast("Não deu para desfazer: "+msg(err),4000)});
 }
 function readQtyInput(){
@@ -413,8 +520,14 @@ function readQtyInput(){
   if(!s||!/^\d+([.,]\d+)?$/.test(s))return NaN;
   return parseQty(s);
 }
+function setScan(m){S.opts.scan=m;S.current=null;S.step="material";S.last={v:"",t:0};saveLocal();renderCount()}
 function renderCount(){
-  var qs=S.step==="qty";
+  var idMode=S.opts.scan==="id";
+  $("#m-id").setAttribute("aria-pressed",String(idMode));
+  $("#m-mat").setAttribute("aria-pressed",String(!idMode));
+  $("#id-box").hidden=!idMode;$("#mat-box").hidden=idMode;
+  $("#manual").placeholder=idMode?"Digitar etiqueta (material;ID;quantidade)":"Digitar código do material";
+  var qs=!idMode&&S.step==="qty";
   $("#st1").className="step "+(qs?"done":"on");
   $("#st2").className="step "+(qs?"on":"");
   $("#cam").classList.toggle("qty",qs);
@@ -426,13 +539,18 @@ function renderCount(){
     $("#cur-warn").hidden=S.current.known;
     $("#cur-prev").textContent=c!=null?("Já contado: "+fmt(c)+(S.opts.mode==="add"?" (a nova leitura será somada)":" (a nova leitura substitui)")):"";
   }
+  var nTags=Object.keys(S.tags).length;
+  $("#id-count").textContent="Etiquetas lidas: "+nTags;
+  var lastTag=null;for(var i=S.log.length-1;i>=0;i--)if(S.log[i].tag){lastTag=S.log[i];break}
+  $("#id-last").textContent=lastTag?("Última: ID "+lastTag.tag+" · "+lastTag.code+" +"+fmt(lastTag.qty)):"";
   var log=$("#log");log.textContent="";
   var recent=S.log.slice(-8).reverse();
   if(!recent.length)log.appendChild(h("div","muted small","Nenhuma leitura ainda."));
   recent.forEach(function(e){
     var d=h("div","item"),it=S.items[e.code];
     d.appendChild(h("div","t",e.code));
-    d.appendChild(h("div","d",(it&&it.desc?it.desc:(e.known?"":"Fora da planilha"))+(e.ok?"":" · aguardando envio")));
+    var desc=(e.tag?"ID "+e.tag+" · ":"")+(it&&it.desc?it.desc:(e.known?"":"Fora da planilha"))+(e.ok?"":" · aguardando envio");
+    d.appendChild(h("div","d",desc));
     var n=h("div","n");n.appendChild(h("b",null,"+"+fmt(e.qty)));
     if(e.total!==e.qty){n.appendChild(document.createElement("br"));n.appendChild(h("span","muted small","total "+fmt(e.total)))}
     d.appendChild(n);log.appendChild(d);
@@ -650,6 +768,8 @@ function go(v){
 
 /* ---------- eventos ---------- */
 document.querySelectorAll("nav button").forEach(function(b){b.addEventListener("click",function(){go(b.dataset.v)})});
+$("#m-id").addEventListener("click",function(){setScan("id")});
+$("#m-mat").addEventListener("click",function(){setScan("mat")});
 $("#btn-cam").addEventListener("click",startCam);
 $("#btn-foto1").addEventListener("click",abrirFoto);
 $("#btn-foto2").addEventListener("click",abrirFoto);
@@ -658,9 +778,13 @@ $("#foto").addEventListener("change",async function(e){
   toast("Lendo foto…",4000);
   var v=await decodeFile(f);
   if(!v){beep("err");toast("Não encontrei código na foto. Chegue mais perto e com boa luz.",3500);return}
-  S.last={v:"",t:0};onCode(v);
+  onCode(v,true);
 });
-$("#btn-manual").addEventListener("click",function(){var v=$("#manual").value;if(!v.trim())return;ensureAudio();$("#manual").value="";S.step="material";S.last={v:"",t:0};pickMaterial(v)});
+$("#btn-manual").addEventListener("click",function(){
+  var v=$("#manual").value;if(!v.trim())return;ensureAudio();$("#manual").value="";
+  if(S.opts.scan==="mat"&&!parseEtiqueta(v)){S.step="material";S.last={v:"",t:0};pickMaterial(v);return}
+  onCode(v,true);
+});
 $("#manual").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();$("#btn-manual").click()}});
 $("#btn-cancel").addEventListener("click",function(){S.current=null;S.step="material";S.last={v:"",t:Date.now()};renderCount()});
 $("#btn-confirm").addEventListener("click",function(){ensureAudio();var q=readQtyInput();if(isNaN(q)){beep("err");toast("Digite uma quantidade válida");return}commit(q)});
@@ -685,7 +809,7 @@ $("#o-sound").addEventListener("change",function(e){S.opts.sound=e.target.checke
 $("#o-mode").addEventListener("change",function(e){S.opts.mode=e.target.value;saveLocal();renderCount()});
 armed($("#btn-zerar"),"Toque de novo para zerar",function(){
   call("zerarContagem",[S.device]).then(function(){
-    S.counts={};S.log=[];S.queue=[];S.current=null;S.step="material";
+    S.counts={};S.tags={};S.log=[];S.queue=[];S.current=null;S.step="material";
     saveLocal();renderCount();updSync();toast("Contagem zerada");
   },function(e){toast("Erro ao zerar: "+msg(e),4000)});
 });
