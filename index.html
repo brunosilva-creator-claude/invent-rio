@@ -49,11 +49,9 @@ nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px
 nav button{flex:1;border:0;background:transparent;color:var(--muted);display:flex;flex-direction:column;gap:2px;align-items:center;font-size:.78rem;padding:8px 4px}
 nav button svg{width:24px;height:24px}
 nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)}
-/* seletor de modo */
 .seg{display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px}
 .seg button{flex:1;border:0;background:transparent;min-height:44px;padding:8px 6px;border-radius:10px;color:var(--muted)}
 .seg button[aria-pressed=true]{background:var(--accent);color:var(--accent-fg)}
-/* câmera */
 .cam{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:42vh;width:100%;--rc:#7ff0d6}
 .cam.qty{--rc:#ffd166}
 .cam video{width:100%;height:100%;object-fit:cover;display:block}
@@ -66,7 +64,6 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
 .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
 .flash.go{animation:fl .25s ease-out}
 @keyframes fl{from{opacity:.55}to{opacity:0}}
-/* aviso de próximo item */
 .aviso{position:fixed;left:50%;top:max(12px,env(safe-area-inset-top,0px));transform:translateX(-50%);width:min(92vw,560px);
   padding:14px 16px;border-radius:14px;z-index:40;box-shadow:0 8px 24px rgba(0,0,0,.35);color:#fff}
 .aviso.ok{background:#13795b}.aviso.bad{background:#b42318}
@@ -141,7 +138,7 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
 
     <!-- modo ID -->
     <div class="card stack" id="id-box">
-      <div class="muted">Aponte a câmera para a <b>etiqueta QR</b> (material, ID e quantidade). Cada ID só pode ser lido uma vez.</div>
+      <div class="muted">Aponte a câmera para a <b>etiqueta QR</b>: material, quantidade e ID (ex.: <span style="font-family:var(--mono)">MAT001Ç10Ç12345</span>). Cada ID só pode ser lido uma vez.</div>
       <div id="id-count" style="font-weight:700"></div>
       <div id="id-last" class="small muted"></div>
     </div>
@@ -175,7 +172,7 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
 
     <div class="card">
       <div class="row">
-        <input type="text" id="manual" class="grow" placeholder="Digitar etiqueta (material;ID;quantidade)" autocomplete="off" autocapitalize="characters" aria-label="Digitação manual">
+        <input type="text" id="manual" class="grow" placeholder="Digitar etiqueta (materialÇquantidadeÇID)" autocomplete="off" autocapitalize="characters" aria-label="Digitação manual">
         <button id="btn-manual">OK</button>
         <button id="btn-foto2" aria-label="Ler por foto">📷</button>
       </div>
@@ -260,7 +257,7 @@ var API_CHAVE=""; // mesma senha da constante CHAVE do Código.gs (se usar)
 "use strict";
 var $=function(s){return document.querySelector(s)};
 var LK="inventario-gas-v1";
-var VERSAO="1.6";
+var VERSAO="1.7";
 var NO_GOOGLE=!!(window.google&&google.script&&google.script.run);
 var S={items:{},counts:{},tags:{},log:[],queue:[],busy:false,loaded:false,nome:"",url:"",saldo:null,device:"",
   step:"material",current:null,opts:{auto:true,mode:"add",sound:true,scan:"id"},filter:"all",
@@ -330,33 +327,48 @@ function findKey(raw){
   return z&&IDX0[z]?IDX0[z]:null;
 }
 
-/* ---------- etiqueta QR (material, ID, quantidade) ---------- */
+/* ---------- etiqueta QR: MATERIAL <sep> QUANTIDADE <sep> ID ---------- */
+var SEPS=["Ç","ç","#",";","|","\t","\n","/","-",","];
 var K_MAT=["material","mat","codigo material","cod material","codigo","cod","sku","item","produto"];
 var K_ID=["id","etiqueta","serial","lote","hu","volume"];
 var K_QTD=["qtd","quantidade","qty","qt","quant","qde"];
 function pickKey(o,names){for(var i=0;i<names.length;i++){var v=o[names[i]];if(v!=null&&String(v).trim()!=="")return String(v).trim()}return null}
+function campoQtd(s){s=String(s==null?"":s).trim();return /^\d+([.,]\d+)?$|^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)}
 function montarEtiqueta(mat,id,q){
   if(!mat||!id||q==null)return null;
-  var qs=String(q).trim();
-  if(typeof q!=="number"&&!/^\d+([.,]\d+)?$|^\d{1,3}(\.\d{3})+(,\d+)?$/.test(qs))return null;
+  if(typeof q!=="number"&&!campoQtd(q))return null;
   return {mat:String(mat).trim(),id:String(id).trim(),qty:numSap(q)};
 }
 function parseEtiqueta(raw){
-  var s=String(raw||"").trim();if(!s)return null;
+  var s=String(raw||"").replace(/\r/g,"").trim();if(!s)return null;
+  // 1) JSON
   if(s.charAt(0)==="{"){
     try{var o=JSON.parse(s),low={};Object.keys(o).forEach(function(k){low[semAcento(k)]=o[k]});
-      return montarEtiqueta(pickKey(low,K_MAT),pickKey(low,K_ID),pickKey(low,K_QTD))}catch(e){}
+      var rj=montarEtiqueta(pickKey(low,K_MAT),pickKey(low,K_ID),pickKey(low,K_QTD));if(rj)return rj}catch(e){}
   }
-  var parts=s.split(/\s*(?:;|\||\t|\r?\n)\s*/).filter(function(x){return x!==""});
-  if(parts.length<3&&s.indexOf(",")>=0)parts=s.split(/\s*,\s*/).filter(function(x){return x!==""});
-  var kv={},n=0;
-  parts.forEach(function(p){var m=/^([^:=]{1,30})[:=]\s*(.*)$/.exec(p);if(m){kv[semAcento(m[1])]=m[2].trim();n++}});
-  if(n<3){ // formato "MAT:123 ID:456 QTD:10" separado só por espaço
-    var re=/([A-Za-zÀ-ú_]+)\s*[:=]\s*([^\s;|,]+)/g,m2;kv={};n=0;
-    while((m2=re.exec(s))){kv[semAcento(m2[1])]=m2[2];n++}
+  // 2) com nomes (MATERIAL: x Ç QTD: y Ç ID: z)
+  if(/[:=]/.test(s)){
+    var kv={},n=0;
+    s.split(/\s*[Çç#;|\t\n]\s*/).forEach(function(p){var m=/^([^:=]{1,30})[:=]\s*(.*)$/.exec(p);if(m){kv[semAcento(m[1])]=m[2].trim();n++}});
+    if(n<3){var re=/([A-Za-zÀ-ú_]+)\s*[:=]\s*([^\sÇç#;|,]+)/g,m2;kv={};n=0;while((m2=re.exec(s))){kv[semAcento(m2[1])]=m2[2];n++}}
+    if(n>=3){var rk=montarEtiqueta(pickKey(kv,K_MAT),pickKey(kv,K_ID),pickKey(kv,K_QTD));if(rk)return rk}
   }
-  if(n>=3){var r=montarEtiqueta(pickKey(kv,K_MAT),pickKey(kv,K_ID),pickKey(kv,K_QTD));if(r)return r}
-  if(parts.length===3)return montarEtiqueta(parts[0],parts[1],parts[2]);
+  // 3) por posição: MATERIAL <sep> QUANTIDADE <sep> ID
+  for(var i=0;i<SEPS.length;i++){
+    var sep=SEPS[i];if(s.indexOf(sep)<0)continue;
+    var p=s.split(sep).map(function(x){return x.trim()}).filter(function(x){return x!==""});
+    if(p.length===3){var r3=montarEtiqueta(p[0],p[2],p[1]);if(r3)return r3}
+    if(p.length>3){ // o separador também aparece dentro do material ou do ID
+      var cand=[];
+      for(var j=1;j<p.length-1;j++){
+        if(!campoQtd(p[j]))continue;
+        var c=montarEtiqueta(p.slice(0,j).join(sep),p.slice(j+1).join(sep),p[j]);
+        if(c)cand.push(c);
+      }
+      for(var x=0;x<cand.length;x++)if(findKey(cand[x].mat))return cand[x];
+      if(cand.length)return cand[cand.length-1];
+    }
+  }
   return null;
 }
 
@@ -393,7 +405,6 @@ function flush(){
     if(S.queue[0]&&S.queue[0].id===rec.id)S.queue.shift();
     var e=findLog(rec.id);
     if(r.dup){
-      // outro aparelho já tinha lido essa etiqueta: descarta a leitura local
       if(e)S.log.splice(S.log.indexOf(e),1);
       var n=(S.counts[rec.code]||0)-rec.qty;
       if(e&&e.prev==null&&Math.abs(n)<1e-9)delete S.counts[rec.code];else S.counts[rec.code]=n;
@@ -442,7 +453,8 @@ function onCode(raw,manual){
     if(raw===S.lastLabel.v&&now-S.lastLabel.t<10000)return; // mesma etiqueta ainda na frente da câmera
   }
   S.last={v:raw,t:now};
-  var lbl=parseEtiqueta(raw);
+  // no modo Material + Qtd, um código que existe no saldo é sempre material
+  var lbl=(S.opts.scan==="mat"&&findKey(raw))?null:parseEtiqueta(raw);
   if(lbl){lerEtiqueta(lbl,raw);return}
   if(S.opts.scan==="id"){
     beep("err");
@@ -526,7 +538,7 @@ function renderCount(){
   $("#m-id").setAttribute("aria-pressed",String(idMode));
   $("#m-mat").setAttribute("aria-pressed",String(!idMode));
   $("#id-box").hidden=!idMode;$("#mat-box").hidden=idMode;
-  $("#manual").placeholder=idMode?"Digitar etiqueta (material;ID;quantidade)":"Digitar código do material";
+  $("#manual").placeholder=idMode?"Digitar etiqueta (materialÇquantidadeÇID)":"Digitar código do material";
   var qs=!idMode&&S.step==="qty";
   $("#st1").className="step "+(qs?"done":"on");
   $("#st2").className="step "+(qs?"on":"");
@@ -539,8 +551,7 @@ function renderCount(){
     $("#cur-warn").hidden=S.current.known;
     $("#cur-prev").textContent=c!=null?("Já contado: "+fmt(c)+(S.opts.mode==="add"?" (a nova leitura será somada)":" (a nova leitura substitui)")):"";
   }
-  var nTags=Object.keys(S.tags).length;
-  $("#id-count").textContent="Etiquetas lidas: "+nTags;
+  $("#id-count").textContent="Etiquetas lidas: "+Object.keys(S.tags).length;
   var lastTag=null;for(var i=S.log.length-1;i>=0;i--)if(S.log[i].tag){lastTag=S.log[i];break}
   $("#id-last").textContent=lastTag?("Última: ID "+lastTag.tag+" · "+lastTag.code+" +"+fmt(lastTag.qty)):"";
   var log=$("#log");log.textContent="";
@@ -782,7 +793,7 @@ $("#foto").addEventListener("change",async function(e){
 });
 $("#btn-manual").addEventListener("click",function(){
   var v=$("#manual").value;if(!v.trim())return;ensureAudio();$("#manual").value="";
-  if(S.opts.scan==="mat"&&!parseEtiqueta(v)){S.step="material";S.last={v:"",t:0};pickMaterial(v);return}
+  if(S.opts.scan==="mat"&&(findKey(v)||!parseEtiqueta(v))){S.step="material";S.last={v:"",t:0};pickMaterial(v);return}
   onCode(v,true);
 });
 $("#manual").addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();$("#btn-manual").click()}});
