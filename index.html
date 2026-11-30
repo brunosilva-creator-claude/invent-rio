@@ -100,7 +100,9 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
 .chips button[aria-pressed=true]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom,0px));background:#10211f;color:#fff;padding:10px 16px;border-radius:12px;max-width:90vw;z-index:30;box-shadow:0 6px 20px rgba(0,0,0,.3)}
 .err{background:var(--bad-soft);color:var(--bad);border-radius:12px;padding:10px 12px}
+.okbox{background:var(--ok-soft);color:var(--ok);border-radius:12px;padding:10px 12px;font-weight:600;overflow-wrap:anywhere}
 .warnbox{background:var(--warn-soft);color:var(--warn);border-radius:12px;padding:8px 12px;font-weight:600}
+.fname{font-family:var(--mono);font-size:.85rem;overflow-wrap:anywhere}
 .credit{text-align:center;color:var(--muted);font-size:.85rem;margin:28px 0 8px}
 .credit a{color:var(--accent);font-weight:700}
 </style>
@@ -187,6 +189,24 @@ nav button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)
 
   <!-- ===== RESULTADO ===== -->
   <section class="view stack" id="v-res" hidden>
+    <div class="card stack">
+      <div style="font-weight:700">Finalizar inventário</div>
+      <label>Depósito
+        <input type="text" id="dep" placeholder="Ex.: ASEC" autocomplete="off" autocapitalize="characters"></label>
+      <div class="small muted">Arquivo: <span class="fname" id="fin-nome">—</span></div>
+      <button class="primary" id="btn-fin">Finalizar e baixar planilha</button>
+      <div id="fin-err" class="err" hidden></div>
+      <div id="fin-ok" class="stack" hidden>
+        <div class="okbox" id="fin-msg"></div>
+        <div class="row">
+          <button class="grow" id="btn-fin-xlsx">Baixar .xlsx</button>
+          <button class="grow" id="btn-fin-csv">Baixar .csv</button>
+        </div>
+        <a class="btn" id="fin-link" target="_blank" rel="noopener">Abrir cópia na planilha</a>
+        <button class="danger" id="btn-fin-zerar">Zerar contagem para novo inventário</button>
+      </div>
+    </div>
+
     <div class="tiles" id="tiles"></div>
     <div class="chips" id="chips" role="group" aria-label="Filtro"></div>
     <div class="list" id="res-list"></div>
@@ -257,9 +277,9 @@ var API_CHAVE=""; // mesma senha da constante CHAVE do Código.gs (se usar)
 "use strict";
 var $=function(s){return document.querySelector(s)};
 var LK="inventario-gas-v1";
-var VERSAO="1.7";
+var VERSAO="1.8";
 var NO_GOOGLE=!!(window.google&&google.script&&google.script.run);
-var S={items:{},counts:{},tags:{},log:[],queue:[],busy:false,loaded:false,nome:"",url:"",saldo:null,device:"",
+var S={items:{},counts:{},tags:{},log:[],queue:[],busy:false,loaded:false,nome:"",url:"",saldo:null,device:"",deposito:"",fin:null,
   step:"material",current:null,opts:{auto:true,mode:"add",sound:true,scan:"id"},filter:"all",
   cam:{on:false,stream:null,timer:null,zx:null,wl:null},last:{v:"",t:0},lastLabel:{v:"",t:0}};
 
@@ -282,14 +302,18 @@ function parseQty(v){
   else if(s.indexOf(",")>=0)s=s.replace(",",".");
   var n=parseFloat(s);return isFinite(n)?n:0;
 }
-function saveLocal(){try{localStorage.setItem(LK,JSON.stringify({queue:S.queue,log:S.log.slice(-100),opts:S.opts,device:S.device}))}catch(e){}}
-function loadLocal(){try{var d=JSON.parse(localStorage.getItem(LK)||"null");if(d){S.queue=d.queue||[];S.log=d.log||[];S.device=d.device||"";Object.assign(S.opts,d.opts||{})}}catch(e){}}
+function saveLocal(){try{localStorage.setItem(LK,JSON.stringify({queue:S.queue,log:S.log.slice(-100),opts:S.opts,device:S.device,deposito:S.deposito}))}catch(e){}}
+function loadLocal(){try{var d=JSON.parse(localStorage.getItem(LK)||"null");if(d){S.queue=d.queue||[];S.log=d.log||[];S.device=d.device||"";S.deposito=d.deposito||"";Object.assign(S.opts,d.opts||{})}}catch(e){}}
 function armed(btn,label,fn){
   btn.addEventListener("click",function(){
     if(btn.classList.contains("armed")){btn.classList.remove("armed");btn.textContent=btn._orig;clearTimeout(btn._t);fn();return}
     btn._orig=btn.textContent;btn.classList.add("armed");btn.textContent=label;
     btn._t=setTimeout(function(){btn.classList.remove("armed");btn.textContent=btn._orig},3000);
   });
+}
+function saveBlob(blob,name){
+  var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();
+  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},2000);
 }
 function mostrarVersao(srv){
   var e=$("#ver");
@@ -341,24 +365,21 @@ function montarEtiqueta(mat,id,q){
 }
 function parseEtiqueta(raw){
   var s=String(raw||"").replace(/\r/g,"").trim();if(!s)return null;
-  // 1) JSON
   if(s.charAt(0)==="{"){
     try{var o=JSON.parse(s),low={};Object.keys(o).forEach(function(k){low[semAcento(k)]=o[k]});
       var rj=montarEtiqueta(pickKey(low,K_MAT),pickKey(low,K_ID),pickKey(low,K_QTD));if(rj)return rj}catch(e){}
   }
-  // 2) com nomes (MATERIAL: x Ç QTD: y Ç ID: z)
   if(/[:=]/.test(s)){
     var kv={},n=0;
     s.split(/\s*[Çç#;|\t\n]\s*/).forEach(function(p){var m=/^([^:=]{1,30})[:=]\s*(.*)$/.exec(p);if(m){kv[semAcento(m[1])]=m[2].trim();n++}});
     if(n<3){var re=/([A-Za-zÀ-ú_]+)\s*[:=]\s*([^\sÇç#;|,]+)/g,m2;kv={};n=0;while((m2=re.exec(s))){kv[semAcento(m2[1])]=m2[2];n++}}
     if(n>=3){var rk=montarEtiqueta(pickKey(kv,K_MAT),pickKey(kv,K_ID),pickKey(kv,K_QTD));if(rk)return rk}
   }
-  // 3) por posição: MATERIAL <sep> QUANTIDADE <sep> ID
   for(var i=0;i<SEPS.length;i++){
     var sep=SEPS[i];if(s.indexOf(sep)<0)continue;
     var p=s.split(sep).map(function(x){return x.trim()}).filter(function(x){return x!==""});
     if(p.length===3){var r3=montarEtiqueta(p[0],p[2],p[1]);if(r3)return r3}
-    if(p.length>3){ // o separador também aparece dentro do material ou do ID
+    if(p.length>3){
       var cand=[];
       for(var j=1;j<p.length-1;j++){
         if(!campoQtd(p[j]))continue;
@@ -450,10 +471,9 @@ function onCode(raw,manual){
   var now=Date.now();
   if(!manual){
     if(raw===S.last.v&&now-S.last.t<1800){S.last.t=now;return}
-    if(raw===S.lastLabel.v&&now-S.lastLabel.t<10000)return; // mesma etiqueta ainda na frente da câmera
+    if(raw===S.lastLabel.v&&now-S.lastLabel.t<10000)return;
   }
   S.last={v:raw,t:now};
-  // no modo Material + Qtd, um código que existe no saldo é sempre material
   var lbl=(S.opts.scan==="mat"&&findKey(raw))?null:parseEtiqueta(raw);
   if(lbl){lerEtiqueta(lbl,raw);return}
   if(S.opts.scan==="id"){
@@ -567,6 +587,65 @@ function renderCount(){
     d.appendChild(n);log.appendChild(d);
   });
   $("#btn-undo").disabled=!S.log.length;
+}
+function zerar(){
+  return call("zerarContagem",[S.device]).then(function(){
+    S.counts={};S.tags={};S.log=[];S.queue=[];S.current=null;S.step="material";
+    saveLocal();renderCount();if(!$("#v-res").hidden)renderRes();updSync();toast("Contagem zerada");
+    return true;
+  },function(e){toast("Erro ao zerar: "+msg(e),4000);return false});
+}
+
+/* ---------- finalizar inventário ---------- */
+function limparDep(s){return semAcento(s).toUpperCase().replace(/[^A-Z0-9]+/g,"_").replace(/^_+|_+$/g,"")}
+function nomeArquivo(dep){
+  var d=new Date(),p=function(n){return String(n).padStart(2,"0")};
+  return "INVENTARIO-"+(limparDep(dep)||"DEPOSITO")+"-"+p(d.getDate())+p(d.getMonth()+1)+d.getFullYear()+p(d.getHours())+p(d.getMinutes());
+}
+function atualizarNomeArquivo(){var v=$("#dep").value.trim();$("#fin-nome").textContent=v?nomeArquivo(v):"escreva o depósito"}
+function baixarXLSX(r,nome){
+  if(!window.XLSX)throw new Error("A biblioteca de planilhas não carregou. Use o botão Baixar .csv.");
+  var wb=XLSX.utils.book_new();
+  var ws=XLSX.utils.aoa_to_sheet([r.cab].concat(r.linhas));
+  ws["!cols"]=[{wch:12},{wch:20},{wch:36},{wch:10},{wch:10},{wch:10},{wch:16}];
+  XLSX.utils.book_append_sheet(wb,ws,"Inventario");
+  if(r.etiquetas&&r.etiquetas.length){
+    var we=XLSX.utils.aoa_to_sheet([["Etiqueta (ID)","Código","Quantidade","Lida em","Aparelho"]].concat(r.etiquetas));
+    we["!cols"]=[{wch:18},{wch:20},{wch:10},{wch:16},{wch:16}];
+    XLSX.utils.book_append_sheet(wb,we,"Etiquetas");
+  }
+  XLSX.writeFile(wb,nome+".xlsx");
+}
+function baixarCSV(r,nome){
+  var rows=[r.cab].concat(r.linhas);
+  var txt="\uFEFF"+rows.map(function(row){return row.map(function(v){
+    var s=typeof v==="number"?String(v).replace(".",","):String(v==null?"":v);
+    return /[;"\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
+  }).join(";")}).join("\r\n");
+  saveBlob(new Blob([txt],{type:"text/csv;charset=utf-8"}),nome+".csv");
+}
+async function finalizar(){
+  showErr("#fin-err","");
+  var dep=$("#dep").value.trim();
+  if(!dep){showErr("#fin-err","Escreva o nome do depósito antes de finalizar.");$("#dep").focus();return}
+  S.deposito=dep;saveLocal();
+  if(S.queue.length){
+    showErr("#fin-err","Ainda há "+S.queue.length+" leitura(s) aguardando envio. Espere o selo ficar “Sincronizado” e toque em Finalizar de novo.");
+    flush();return;
+  }
+  var btn=$("#btn-fin");btn.disabled=true;btn.textContent="Gerando arquivo…";
+  var nome=nomeArquivo(dep);
+  try{
+    var r=await call("finalizarInventario",[dep,nome,S.device]);
+    S.fin={r:r,nome:nome};
+    var tipo="xlsx";
+    try{baixarXLSX(r,nome)}catch(e){tipo="csv";baixarCSV(r,nome)}
+    $("#fin-msg").textContent="Inventário finalizado: "+nome+"."+tipo+" ("+r.linhas.length+" materiais"+(r.etiquetas&&r.etiquetas.length?", "+r.etiquetas.length+" etiquetas":"")+"). Cópia salva na planilha.";
+    $("#fin-link").href=r.url;
+    $("#fin-ok").hidden=false;
+    beep("qty");aviso("ok","✓ Inventário finalizado",nome+"."+tipo,3000);
+  }catch(e){showErr("#fin-err","Não foi possível finalizar: "+msg(e))}
+  finally{btn.disabled=false;btn.textContent="Finalizar e baixar planilha";atualizarNomeArquivo()}
 }
 
 /* ---------- câmera ao vivo ---------- */
@@ -728,6 +807,7 @@ function results(){
   }).sort(function(a,b){return ORDER[a.st]-ORDER[b.st]||a.code.localeCompare(b.code)});
 }
 function renderRes(){
+  atualizarNomeArquivo();
   var all=results(),c={ok:0,div:0,nc:0};
   all.forEach(function(r){if(r.st==="ok")c.ok++;else if(r.st==="nc")c.nc++;else c.div++});
   var tiles=$("#tiles");tiles.textContent="";
@@ -814,21 +894,27 @@ $("#btn-gerar").addEventListener("click",function(){
   call("gerarResultado").then(function(r){b.disabled=false;toast("Aba Resultado atualizada ("+r.total+" itens)")},
     function(e){b.disabled=false;toast("Erro: "+msg(e),4000)});
 });
+$("#dep").addEventListener("input",atualizarNomeArquivo);
+$("#dep").addEventListener("change",function(e){S.deposito=e.target.value.trim();saveLocal()});
+$("#btn-fin").addEventListener("click",finalizar);
+$("#btn-fin-xlsx").addEventListener("click",function(){
+  if(!S.fin)return;
+  try{baixarXLSX(S.fin.r,S.fin.nome)}catch(e){showErr("#fin-err",msg(e))}
+});
+$("#btn-fin-csv").addEventListener("click",function(){if(S.fin)baixarCSV(S.fin.r,S.fin.nome)});
+armed($("#btn-fin-zerar"),"Toque de novo para zerar",function(){zerar().then(function(ok){if(ok){$("#fin-ok").hidden=true;S.fin=null}})});
 $("#device").addEventListener("change",function(e){S.device=e.target.value.trim();saveLocal()});
 $("#o-auto").addEventListener("change",function(e){S.opts.auto=e.target.checked;saveLocal()});
 $("#o-sound").addEventListener("change",function(e){S.opts.sound=e.target.checked;saveLocal()});
 $("#o-mode").addEventListener("change",function(e){S.opts.mode=e.target.value;saveLocal();renderCount()});
-armed($("#btn-zerar"),"Toque de novo para zerar",function(){
-  call("zerarContagem",[S.device]).then(function(){
-    S.counts={};S.tags={};S.log=[];S.queue=[];S.current=null;S.step="material";
-    saveLocal();renderCount();updSync();toast("Contagem zerada");
-  },function(e){toast("Erro ao zerar: "+msg(e),4000)});
-});
+armed($("#btn-zerar"),"Toque de novo para zerar",zerar);
 document.addEventListener("visibilitychange",function(){if(document.hidden)stopCam();else flush()});
 window.addEventListener("online",flush);
 
 /* ---------- início ---------- */
-loadLocal();mostrarVersao();renderCfg();renderCount();go("count");carregar();
+loadLocal();
+$("#dep").value=S.deposito;
+mostrarVersao();renderCfg();renderCount();go("count");carregar();
 })();
 </script>
 </body>
